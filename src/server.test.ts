@@ -42,10 +42,11 @@ export async function connect(getMail: ServerOptions["getMail"], readonly?: bool
 }
 
 describe("MCP tools", () => {
-  it("exposes the six read tools, all read-only", async () => {
+  it("exposes the seven read tools, all read-only", async () => {
     const { client } = await connect(() => fakeMail());
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "download_attachment",
       "get_thread",
       "list_attachments",
       "list_folders",
@@ -65,6 +66,48 @@ describe("MCP tools", () => {
         { path: "INBOX", name: "INBOX", role: "inbox", kind: "folder", messages: 1, unread: 0 },
       ],
     });
+  });
+
+  it("downloads bytes in readonly mode without changing metadata", async () => {
+    const attachment = {
+      part: "2",
+      filename: "../invoice.pdf",
+      contentType: "application/pdf",
+      size: 3,
+      encoding: "base64" as const,
+      content: "AP+A",
+    };
+    const calls: unknown[] = [];
+    const { call } = await connect(() =>
+      fakeMail({
+        downloadAttachment: async (id, part) => {
+          calls.push([id, part]);
+          return attachment;
+        },
+      }),
+    );
+    const r = await call("download_attachment", { id: "1.2.SU5CT1g", part: "2" });
+    expect(r.structuredContent).toEqual({ attachment });
+    expect(JSON.parse(r.content[0]?.text ?? "")).toEqual({ attachment });
+    expect(calls).toEqual([["1.2.SU5CT1g", "2"]]);
+    for (const part of ["", "0", "2.MIME", "1] BODY[]", "../file", "1.".repeat(100)]) {
+      expect((await call("download_attachment", { id: "1.2.SU5CT1g", part })).isError).toBe(true);
+    }
+    expect(calls).toHaveLength(1);
+  });
+
+  it("returns attachment refusals as tool errors", async () => {
+    const { call } = await connect(() =>
+      fakeMail({
+        downloadAttachment: async () => {
+          throw new MailError("too_large", "Attachment exceeds the 10 MiB download limit.");
+        },
+      }),
+    );
+    const r = await call("download_attachment", { id: "1.2.SU5CT1g", part: "2" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]?.text).toContain("10 MiB");
+    expect(r.structuredContent).toBeUndefined();
   });
 
   it("turns mail errors into tool errors the model can read", async () => {

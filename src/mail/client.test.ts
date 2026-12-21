@@ -176,6 +176,22 @@ describe("against an IMAP server", () => {
     ]);
   });
 
+  it("downloads original attachment bytes without marking the message as read", async () => {
+    const [m] = (await mail.searchMessages({ subject: "Invoice", unread: true })).items;
+    const id = m?.id ?? "";
+    const [attachment] = await mail.listAttachments(id);
+    const downloaded = await mail.downloadAttachment(id, attachment?.part ?? "");
+    expect(downloaded).toMatchObject({
+      filename: "invoice.pdf",
+      contentType: "application/pdf",
+      encoding: "base64",
+      size: Buffer.byteLength("%PDF-1.4 fake"),
+    });
+    expect(Buffer.from(downloaded.content, "base64").toString()).toBe("%PDF-1.4 fake");
+    expect((await mail.searchMessages({ subject: "Invoice", unread: true })).items).toHaveLength(1);
+    await expect(mail.downloadAttachment(id, "1")).rejects.toMatchObject({ code: "not_found" });
+  });
+
   it("finds the thread from either message", async () => {
     const [reply] = (await mail.searchMessages({ subject: `Re: ${SECRET_SUBJECT}` })).items;
     const thread = await mail.getThread(reply?.id ?? "");

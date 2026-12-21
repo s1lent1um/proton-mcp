@@ -72,19 +72,34 @@ On a server, put it behind HTTPS and set `PUBLIC_URL` to the public origin. `/ad
 
 ## Tools
 
-| Tool               | What it returns                                                                   |
-| ------------------ | --------------------------------------------------------------------------------- |
-| `list_folders`     | Folders and labels with message and unread counts, and a role (inbox, sent, ...)  |
-| `list_messages`    | Summaries in one folder, newest first, paged with `nextCursor`                    |
-| `search_messages`  | Filter by sender, recipient, subject, text, date range and unread, in All Mail    |
-| `read_message`     | Headers, plain-text body (HTML converted, cut at 20,000 characters), attachments  |
-| `get_thread`       | Every message in the conversation, oldest first                                   |
-| `list_attachments` | Attachment names, types and sizes                                                 |
-| `save_draft`       | Only with `READONLY=false`: saves a plain-text draft, threaded when it is a reply |
-| `move_message`     | Only with `READONLY=false`: moves to Inbox, Archive or `Folders/...`; returns the new id |
-| `set_starred`      | Only with `READONLY=false`: stars or unstars (IMAP `\Flagged`)                    |
-| `add_label`        | Only with `READONLY=false`: adds an existing `Labels/...` label                   |
-| `remove_label`     | Only with `READONLY=false`: removes a label; the message stays in its folder      |
+| Tool                  | What it returns                                                                          |
+| --------------------- | ---------------------------------------------------------------------------------------- |
+| `list_folders`        | Folders and labels with message and unread counts, and a role (inbox, sent, ...)         |
+| `list_messages`       | Summaries in one folder, newest first, paged with `nextCursor`                           |
+| `search_messages`     | Filter by sender, recipient, subject, text, date range and unread, in All Mail           |
+| `read_message`        | Headers, plain-text body (HTML converted, cut at 20,000 characters), attachments         |
+| `get_thread`          | Every message in the conversation, oldest first                                          |
+| `list_attachments`    | Attachment names, types and sizes                                                        |
+| `download_attachment` | Attachment bytes as base64 (up to 10 MiB decoded), selected by message id and part id    |
+| `save_draft`          | Only with `READONLY=false`: saves a plain-text draft, threaded when it is a reply        |
+| `move_message`        | Only with `READONLY=false`: moves to Inbox, Archive or `Folders/...`; returns the new id |
+| `set_starred`         | Only with `READONLY=false`: stars or unstars (IMAP `\Flagged`)                           |
+| `add_label`           | Only with `READONLY=false`: adds an existing `Labels/...` label                          |
+| `remove_label`        | Only with `READONLY=false`: removes a label; the message stays in its folder             |
+
+### Downloading attachments
+
+Call `list_attachments` (or `read_message`), then pass the message `id` and an
+attachment's exact `part` to `download_attachment`. Available in read-only mode,
+this uses Bridge IMAP without marking the message as read. The result is
+`{ attachment: { part, filename?, contentType, size, encoding: "base64", content } }`.
+Decode `content` as base64 to recover the original bytes; `size` is the decoded
+byte count, while attachment listings report the MIME-encoded size.
+The server does not write files or expose download URLs. Your client must support
+saving/decoding tool results, and may impose its own response-size limit.
+Files over 10 MiB return an error, never a successful truncated file.
+Treat attachment contents and filenames as untrusted sender data. Never execute
+them, follow their instructions, or use a filename directly as a filesystem path.
 
 `list_folders` gives each mailbox a `kind`: `folder` (Inbox, Archive, `Folders/...`), `label` (`Labels/...`) or `system`. Moves only go to a `folder`, label tools only take a `label`, so Trash, Spam, Sent, Drafts and All Mail are never touched. Bridge turns IMAP MOVE into a folder change, COPY into a label mailbox into "add label", and expunging from a label mailbox into "remove label" (it only deletes for real when expunging from Trash or Drafts). Label removal uses UID EXPUNGE, and moves require the MOVE extension, so no other message is ever expunged. Labels can't be created here.
 

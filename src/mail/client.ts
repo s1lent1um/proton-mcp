@@ -73,6 +73,13 @@ export interface Attachment {
   size?: number;
 }
 
+export interface DownloadedAttachment extends Attachment {
+  /** Decoded byte count (list_attachments size is the MIME transfer-encoded size). */
+  size: number;
+  encoding: "base64";
+  content: string;
+}
+
 export interface FullMessage extends MessageSummary {
   inReplyTo?: string;
   references: string[];
@@ -119,6 +126,7 @@ export class MailError extends Error {
       | "not_allowed"
       | "ambiguous"
       | "unsupported"
+      | "too_large"
       | "failed",
     message: string,
   ) {
@@ -128,6 +136,7 @@ export class MailError extends Error {
 }
 
 export const MAX_BODY_CHARS = 20_000;
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 const THREAD_LIMIT = 50;
@@ -309,6 +318,7 @@ export interface MailClient {
   readMessage(id: string, maxChars?: number): Promise<FullMessage>;
   getThread(id: string): Promise<MessageSummary[]>;
   listAttachments(id: string): Promise<Attachment[]>;
+  downloadAttachment(id: string, part: string): Promise<DownloadedAttachment>;
   /** Appends a draft to the Drafts folder, from the logged-in address. Nothing is sent. */
   saveDraft(d: DraftInput): Promise<{ id?: string }>;
   /** Moves a message to Inbox, Archive or a custom folder. Never to Trash, Spam or any system box. */
@@ -740,6 +750,37 @@ export function createMailClient(getCredentials: () => Promise<ImapCredentials>)
 
     async listAttachments(id) {
       return withMessage(id, async (_c, m) => attachmentsOf(m.bodyStructure));
+    },
+
+    async downloadAttachment(id, part) {
+      return withMessage(id, async (c, m) => {
+        // Only a part returned by list_attachments is eligible; never accept raw IMAP sections.
+        const attachment = attachmentsOf(m.bodyStructure).find((a) => a.part === part);
+        if (!attachment) throw new MailError("not_found", "Attachment part not found.");
+        const dl = await c.download(String(m.uid), attachment.part, {
+          uid: true,
+          decodeText: false,
+          // One extra decoded byte distinguishes an exact-limit file from a truncated download.
+          maxBytes: MAX_ATTACHMENT_BYTES + 1,
+        });
+        if (!dl.content) throw new MailError("not_found", "Attachment content not found.");
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of dl.content) {
+          const bytes = Buffer.from(chunk);
+          size += bytes.length;
+          if (size > MAX_ATTACHMENT_BYTES) {
+            throw new MailError("too_large", "Attachment exceeds the 10 MiB download limit.");
+          }
+          chunks.push(bytes);
+        }
+        return {
+          ...attachment,
+          size,
+          encoding: "base64",
+          content: Buffer.concat(chunks).toString("base64"),
+        };
+      });
     },
 
     async saveDraft(d) {
